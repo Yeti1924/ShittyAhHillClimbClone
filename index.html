@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HTML5 Hill Climber - True AWD Physics</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #222;
+        }
+        canvas {
+            display: block;
+        }
+        
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .menu-box {
+            background: rgba(20, 20, 20, 0.95);
+            padding: 40px;
+            border-radius: 12px;
+            color: white;
+            text-align: center;
+            pointer-events: auto;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            width: 350px;
+        }
+
+        h1, h2 { margin-top: 0; color: #ffeb3b; }
+
+        .selector-group {
+            margin: 20px 0;
+            text-align: left;
+        }
+        .selector-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #bbb;
+        }
+        select {
+            width: 100%;
+            padding: 10px;
+            font-size: 16px;
+            border-radius: 6px;
+            border: none;
+            background: #333;
+            color: white;
+            cursor: pointer;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s;
+            margin-top: 10px;
+        }
+        button:hover { background-color: #45a049; }
+        .danger-btn { background-color: #f44336; }
+        .danger-btn:hover { background-color: #d32f2f; }
+
+        #in-game-ui {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            pointer-events: auto;
+            display: none; 
+            z-index: 5;
+        }
+        #in-game-ui button {
+            padding: 8px 12px;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+        .controls-hint { margin: 0 0 10px 0; font-size: 14px;}
+        
+        #game-over-ui { display: none; }
+
+    </style>
+</head>
+<body>
+
+    <div id="main-menu" class="overlay">
+        <div class="menu-box">
+            <h1>Hill Climber</h1>
+            
+            <div class="selector-group">
+                <label for="carSelect">Select Vehicle:</label>
+                <select id="carSelect">
+                    <option value="0">Classic Cruiser (Balanced)</option>
+                    <option value="1">Dune Buggy (Fast, Light)</option>
+                    <option value="2">Monster Truck (Slow, Heavy)</option>
+                </select>
+            </div>
+
+            <div class="selector-group">
+                <label for="mapSelect">Select Location:</label>
+                <select id="mapSelect">
+                    <option value="0">Green Hills (Normal)</option>
+                    <option value="1">Mars (Low Gravity, Bumpy)</option>
+                    <option value="2">Ice Peaks (Heavy Gravity, Steep)</option>
+                </select>
+            </div>
+
+            <button onclick="startGame()">DRIVE!</button>
+        </div>
+    </div>
+
+    <div id="game-over-ui" class="overlay">
+        <div class="menu-box" style="border: 3px solid #f44336;">
+            <h2 style="color: #f44336;">CRASHED!</h2>
+            <p>You flipped the vehicle!</p>
+            <button onclick="startGame()">Try Again</button>
+            <button class="danger-btn" onclick="returnToMenu()">Main Menu</button>
+        </div>
+    </div>
+
+    <div id="in-game-ui">
+        <p class="controls-hint"><b>Right/D:</b> Drive &nbsp;|&nbsp; <b>Left/A:</b> Brake</p>
+        <button class="danger-btn" onclick="returnToMenu()">Quit to Menu</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let isPlaying = false;
+        let isCrashed = false;
+        let animationId;
+
+        // Visual Wheel Rotation Trackers
+        let w1Rot = 0;
+        let w2Rot = 0;
+
+        const cars = [
+            { name: "Classic", color: "#D32F2F", window: "#1976D2", power: 1.2, length: 60, wheelRadius: 15, rotSpeed: 0.5, bodyHeight: 25 },
+            { name: "Buggy", color: "#FBC02D", window: "#424242", power: 1.5, length: 45, wheelRadius: 12, rotSpeed: 0.8, bodyHeight: 18 },
+            { name: "Monster", color: "#7B1FA2", window: "#00BCD4", power: 0.9, length: 85, wheelRadius: 28, rotSpeed: 0.3, bodyHeight: 35 }
+        ];
+
+        const maps = [
+            { name: "Hills", bg: "#87CEEB", ground: "#4CAF50", edge: "#2E7D32", gravity: 0.2, terrain: (x) => Math.sin(x / 300) * 150 + Math.sin(x / 100) * 50 + Math.sin(x / 40) * 10 + 400 },
+            { name: "Mars", bg: "#FFCC80", ground: "#D84315", edge: "#BF360C", gravity: 0.08, terrain: (x) => Math.sin(x / 400) * 200 + Math.sin(x / 150) * 80 + Math.sin(x / 20) * 5 + 450 },
+            { name: "Ice Peaks", bg: "#E0F7FA", ground: "#B2EBF2", edge: "#00BCD4", gravity: 0.35, terrain: (x) => Math.sin(x / 250) * 250 + Math.cos(x / 50) * 20 + 350 }
+        ];
+
+        let activeCar, activeMap, p1, p2; 
+
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function startGame() {
+            const carIdx = document.getElementById('carSelect').value;
+            const mapIdx = document.getElementById('mapSelect').value;
+            
+            activeCar = cars[carIdx];
+            activeMap = maps[mapIdx];
+
+            let startX = 200;
+            let startY = activeMap.terrain(startX) - 100; 
+
+            p1 = { x: startX, y: startY, oldx: startX, oldy: startY }; 
+            p2 = { x: startX + activeCar.length, y: startY, oldx: startX + activeCar.length, oldy: startY }; 
+
+            w1Rot = 0;
+            w2Rot = 0;
+
+            document.getElementById('main-menu').style.display = 'none';
+            document.getElementById('game-over-ui').style.display = 'none';
+            document.getElementById('in-game-ui').style.display = 'block';
+
+            isPlaying = true;
+            isCrashed = false;
+            cancelAnimationFrame(animationId);
+            gameLoop();
+        }
+
+        function returnToMenu() {
+            isPlaying = false;
+            isCrashed = false;
+            document.getElementById('main-menu').style.display = 'flex';
+            document.getElementById('game-over-ui').style.display = 'none';
+            document.getElementById('in-game-ui').style.display = 'none';
+            ctx.fillStyle = '#222';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function updatePoint(p) {
+            let vx = (p.x - p.oldx) * 0.99; 
+            let vy = (p.y - p.oldy) * 0.99;
+            p.oldx = p.x;
+            p.oldy = p.y;
+            p.x += vx;
+            p.y += vy;
+            p.y += activeMap.gravity; 
+        }
+
+        // Helper to find the slope of the ground exactly at a wheel's location
+        function getTerrainSlope(x) {
+            return Math.atan2(activeMap.terrain(x + 5) - activeMap.terrain(x - 5), 10);
+        }
+
+        function gameLoop() {
+            if (!isPlaying) return;
+
+            let dx = p2.x - p1.x;
+            let dy = p2.y - p1.y;
+            let angle = Math.atan2(dy, dx);
+
+            if (!isCrashed) {
+                updatePoint(p1);
+                updatePoint(p2);
+
+                // Update visual wheel spinning based on distance moved
+                w1Rot += (p1.x - p1.oldx) / activeCar.wheelRadius;
+                w2Rot += (p2.x - p2.oldx) / activeCar.wheelRadius;
+
+                let onGround1 = p1.y >= activeMap.terrain(p1.x) - activeCar.wheelRadius - 5;
+                let onGround2 = p2.y >= activeMap.terrain(p2.x) - activeCar.wheelRadius - 5;
+                let onGround = onGround1 || onGround2;
+
+                // TRUE 4-Wheel Drive Engine
+                if (keys['ArrowRight'] || keys['KeyD']) {
+                    if (onGround) {
+                        // Push Back Wheel along the dirt slope
+                        if (onGround1) {
+                            let slope1 = getTerrainSlope(p1.x);
+                            p1.x += Math.cos(slope1) * activeCar.power;
+                            p1.y += Math.sin(slope1) * activeCar.power;
+                        }
+                        // Push Front Wheel along the dirt slope
+                        if (onGround2) {
+                            let slope2 = getTerrainSlope(p2.x);
+                            p2.x += Math.cos(slope2) * activeCar.power;
+                            p2.y += Math.sin(slope2) * activeCar.power;
+                        }
+                    } else {
+                        // Mid-air flip
+                        p1.y += activeCar.rotSpeed; p2.y -= activeCar.rotSpeed; 
+                    }
+                }
+                
+                if (keys['ArrowLeft'] || keys['KeyA']) {
+                    if (onGround) {
+                        // Brake/Reverse Back Wheel
+                        if (onGround1) {
+                            let slope1 = getTerrainSlope(p1.x);
+                            p1.x -= Math.cos(slope1) * (activeCar.power * 0.7); 
+                            p1.y -= Math.sin(slope1) * (activeCar.power * 0.7);
+                        }
+                        // Brake/Reverse Front Wheel
+                        if (onGround2) {
+                            let slope2 = getTerrainSlope(p2.x);
+                            p2.x -= Math.cos(slope2) * (activeCar.power * 0.7);
+                            p2.y -= Math.sin(slope2) * (activeCar.power * 0.7);
+                        }
+                    } else {
+                        // Mid-air flip
+                        p1.y -= activeCar.rotSpeed; p2.y += activeCar.rotSpeed;
+                    }
+                }
+
+                for (let i = 0; i < 15; i++) { 
+                    if (p1.y > activeMap.terrain(p1.x) - activeCar.wheelRadius) {
+                        p1.y = activeMap.terrain(p1.x) - activeCar.wheelRadius;
+                        p1.oldx = p1.x - (p1.x - p1.oldx) * 0.8; 
+                    }
+                    if (p2.y > activeMap.terrain(p2.x) - activeCar.wheelRadius) {
+                        p2.y = activeMap.terrain(p2.x) - activeCar.wheelRadius;
+                        p2.oldx = p2.x - (p2.x - p2.oldx) * 0.8; 
+                    }
+
+                    let cdx = p2.x - p1.x;
+                    let cdy = p2.y - p1.y;
+                    let dist = Math.sqrt(cdx * cdx + cdy * cdy);
+                    let diff = activeCar.length - dist;
+                    let percent = diff / dist / 2;
+                    let offsetX = cdx * percent;
+                    let offsetY = cdy * percent;
+                    
+                    p1.x -= offsetX; p1.y -= offsetY;
+                    p2.x += offsetX; p2.y += offsetY;
+                }
+
+                let cx = (p1.x + p2.x) / 2;
+                let cy = (p1.y + p2.y) / 2;
+                let headX = cx + Math.sin(angle) * (activeCar.bodyHeight + 15);
+                let headY = cy - Math.cos(angle) * (activeCar.bodyHeight + 15);
+
+                if (headY >= activeMap.terrain(headX) - 5) {
+                    isCrashed = true;
+                    document.getElementById('game-over-ui').style.display = 'flex';
+                }
+            }
+
+            // RENDER
+            ctx.fillStyle = activeMap.bg;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.save();
+
+            // Center camera between both wheels so you can see what's in front of you
+            let cx = (p1.x + p2.x) / 2;
+            let cy = (p1.y + p2.y) / 2;
+            let cameraX = cx - canvas.width / 2; 
+            ctx.translate(-cameraX, 0);
+
+            // Draw Terrain
+            ctx.beginPath();
+            ctx.moveTo(cameraX, canvas.height);
+            for (let x = cameraX; x < cameraX + canvas.width + 50; x += 20) {
+                ctx.lineTo(x, activeMap.terrain(x));
+            }
+            ctx.lineTo(cameraX + canvas.width + 50, canvas.height);
+            ctx.fillStyle = activeMap.ground; 
+            ctx.fill();
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = activeMap.edge; 
+            ctx.stroke();
+
+            // Draw Car Chassis
+            ctx.translate(cx, cy);
+            ctx.rotate(angle);
+            
+            ctx.fillStyle = activeCar.color; 
+            let bodyW = activeCar.length + (activeCar.wheelRadius * 1.5);
+            ctx.fillRect(-bodyW / 2, -activeCar.bodyHeight - 10, bodyW, activeCar.bodyHeight);
+            
+            ctx.fillStyle = activeCar.window; 
+            ctx.fillRect(-10, -activeCar.bodyHeight - 30, activeCar.length * 0.6, 20);
+
+            // Driver Head
+            ctx.fillStyle = '#FFCDD2'; 
+            ctx.fillRect(-5, -activeCar.bodyHeight - 40, 15, 15);
+            ctx.fillStyle = '#E0E0E0'; 
+            ctx.fillRect(-7, -activeCar.bodyHeight - 42, 19, 10);
+
+            ctx.rotate(-angle);
+            ctx.translate(-cx, -cy);
+
+            // Draw Visually Spinning Wheels
+            function drawSpinningWheel(x, y, rotation) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(rotation);
+                
+                // Tire
+                ctx.fillStyle = '#222';
+                ctx.beginPath(); ctx.arc(0, 0, activeCar.wheelRadius, 0, Math.PI * 2); ctx.fill();
+                
+                // Hubcap
+                ctx.fillStyle = '#ccc';
+                ctx.beginPath(); ctx.arc(0, 0, activeCar.wheelRadius * 0.5, 0, Math.PI * 2); ctx.fill();
+                
+                // Spokes (to show spin)
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-activeCar.wheelRadius * 0.5, -2, activeCar.wheelRadius, 4);
+                ctx.fillRect(-2, -activeCar.wheelRadius * 0.5, 4, activeCar.wheelRadius);
+                
+                ctx.restore();
+            }
+
+            drawSpinningWheel(p1.x, p1.y, w1Rot);
+            drawSpinningWheel(p2.x, p2.y, w2Rot);
+
+            ctx.restore();
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        ctx.fillStyle = '#222';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    </script>
+</body>
+</html>
